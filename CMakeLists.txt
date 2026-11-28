@@ -20,14 +20,21 @@ set(MSLUG_ROM_DIR "" CACHE PATH "Directory with your Metal Slug and Neo Geo BIOS
 set(MSLUG_ENTRIES "${CMAKE_BINARY_DIR}/entries.txt" CACHE FILEPATH "Extra entry points for the recompiler")
 
 
-# Stage 1: the generator.
+# Stage 1: the generator. A cross build (the 3DS) cannot run it: MSLUG_GEN_DIR names the
+# generated C of a native build instead (build/generated).
+set(MSLUG_GEN_DIR "" CACHE PATH "Generated C from a native build (cross builds)")
+if(NOT NINTENDO_3DS)
 add_executable(mslug_recomp src/recomp_main.c src/game.c)
 target_link_libraries(mslug_recomp PRIVATE m68krecomp_core)
 target_include_directories(mslug_recomp PRIVATE src)
+endif()
 
 # Stage 2: the player, with the generated C when ROMs are available.
 set(GAME_SOURCES src/main.c)
 set(GEN_DIR ${CMAKE_BINARY_DIR}/generated)
+if(MSLUG_GEN_DIR)
+    set(GEN_DIR ${MSLUG_GEN_DIR})
+endif()
 set(GEN_FILES 16)
 if(MSLUG_ROM_DIR)
     set(GEN_SOURCES ${GEN_DIR}/recomp_table.c)
@@ -45,12 +52,14 @@ if(MSLUG_ROM_DIR)
         file(WRITE ${MSLUG_ENTRIES} "")
     endif()
     file(MAKE_DIRECTORY ${GEN_DIR})
+    if(NOT MSLUG_GEN_DIR)
     add_custom_command(
         OUTPUT ${GEN_SOURCES} ${GEN_DIR}/recomp_common.h
         COMMAND mslug_recomp --rom-path ${MSLUG_ROM_DIR} --out ${GEN_DIR} --files ${GEN_FILES}
                 --entries ${MSLUG_ENTRIES}
         DEPENDS mslug_recomp ${MSLUG_ENTRIES}
         COMMENT "Recompiling Metal Slug from ${MSLUG_ROM_DIR}")
+    endif()
     list(APPEND GAME_SOURCES ${GEN_SOURCES})
 endif()
 
@@ -82,4 +91,17 @@ if(WIN32 AND TARGET SDL2::SDL2)
     add_custom_command(TARGET metalslug POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:metalslug> $<TARGET_FILE_DIR:metalslug>
         COMMAND_EXPAND_LISTS)
+endif()
+
+# The 3DS (devkitARM's 3DS.cmake). After a native build has generated the C:
+#   cmake -B build-3ds -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/3DS.cmake -DCMAKE_BUILD_TYPE=Release
+#         -DMSLUG_ROM_DIR=roms -DMSLUG_GEN_DIR=build/generated
+#         -DNG_MUSASHI_GEN=build/neogeorecomp_build/musashi_gen
+# Copy build-3ds/metalslug.3dsx to sdmc:/3ds/metalslug/ with the ROM files in roms/ beside it.
+if(NINTENDO_3DS)
+    if(MSLUG_ROM_DIR)
+        set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fno-strict-aliasing;-fwrapv")
+    endif()
+    ctr_generate_smdh(metalslug.smdh NAME "Metal Slug" DESCRIPTION "Nazca, 1996; recompiled" AUTHOR "neogeorecomp")
+    ctr_create_3dsx(metalslug SMDH metalslug.smdh)
 endif()
